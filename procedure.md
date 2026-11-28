@@ -1275,7 +1275,7 @@ Each row is a challenge. The failure signal is what a conforming read returns.
 5. Antoni Mazurkiewicz, ["Introduction to Trace Theory"](https://doi.org/10.1142/9789814261456_0001), in V. Diekert and G. Rozenberg (eds.), *The Book of Traces*, World Scientific, 1995.
 6. M. Dubey, [*ObjectGraph* (`arXiv:2604.27820v1`)](https://arxiv.org/html/2604.27820v1), 2026.
 7. [CommonMark 0.31.2](https://spec.commonmark.org/0.31.2/).
-8. Sibling graph specifications, [wetware-hq/chart](https://github.com/wetware-hq/chart) and [wetware-hq/figure](https://github.com/wetware-hq/figure).
+8. Sibling graph specifications, [wetwareorg/chart](https://github.com/wetwareorg/chart) and [wetwareorg/figure](https://github.com/wetwareorg/figure).
 9. Alec A. K. Nielsen et al., ["Genetic circuit design automation"](https://doi.org/10.1126/science.aac7341), *Science* 352 (2016) aac7341; [CIDAR Lab Cello](https://github.com/CIDARLAB/cello). The boolean marking is the `V4` element already defined. This format does not use the compiler or its sequence output.
 10. Leo Dorst, Daniel Fontijne, and Stephen Mann, *Geometric Algebra for Computer Science*, Morgan Kaufmann, 2007; Brian C. Hall, *Lie Groups, Lie Algebras, and Representations*, 2nd ed., Springer GTM 222, 2015. The carrier's geometric product is the commutative product of an elementary abelian 2-group, a 0-dimensional Lie group, not the anticommuting product of a Euclidean Clifford algebra.
 
