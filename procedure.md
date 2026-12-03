@@ -68,8 +68,13 @@ inductive EdgeType | contains | requires | precedes | couples | acts | restricts
   deriving DecidableEq, Repr
 inductive Field | robotic | synthetic
   deriving DecidableEq, Repr
-inductive PayloadClass | empty | water
+inductive PayloadClass | empty | water | other
   deriving DecidableEq, Repr
+
+def payloadOK : PayloadClass → Bool
+  | .empty | .water => true
+  | .other => false
+
 inductive Scope | all | agent | orchestrator
   deriving DecidableEq, Repr
 inductive Chan | a | b
@@ -82,6 +87,11 @@ inductive Pol | pairing | single
 def toggleN : List Bool → List Bool → List Bool := List.zipWith bne
 def restrictN : List Bool → List Bool → List Bool := List.zipWith (· && ·)
 def leN (v u : List Bool) : Bool := (List.zip v u).all fun (x, y) => !x || y
+
+def zeroF (n : Nat) : Fin n → Bool := fun _ => false
+def toggleF {n : Nat} (g s : Fin n → Bool) : Fin n → Bool := fun i => bne (g i) (s i)
+def restrictF {n : Nat} (v s : Fin n → Bool) : Fin n → Bool := fun i => v i && s i
+def leF {n : Nat} (v u : Fin n → Bool) : Prop := ∀ i, v i = true → u i = true
 
 def hasChan : Open → Chan → Bool
   | .oa, .a | .ab, .a | .ob, .b | .ab, .b => true
@@ -311,8 +321,9 @@ structure VerState where
   events    : List Event
   deriving DecidableEq, Repr
 
-def admit (cur : Env) (s : Sec) (sensed : Env) (prop : Proposal) (sc : Scope) : Event :=
-  if sc == .all then .illFormed
+def admit (cur : Env) (s : Sec) (sensed : Env) (prop : Proposal) (sc : Scope)
+    (pay : PayloadClass := .water) : Event :=
+  if sc == .all || !payloadOK pay then .illFormed
   else if !snapEq sensed cur then
     if !le sensed.openSet cur.openSet then .noExtension
     else
@@ -332,8 +343,9 @@ def admit (cur : Env) (s : Sec) (sensed : Env) (prop : Proposal) (sc : Scope) : 
         else .notAdmitted
     | .unpaired | .sequence | .circuit | .other => .illFormed
 
-def stepCycle (st : VerState) (sensed : Env) (prop : Proposal) (sc : Scope) : VerState :=
-  let ev := admit st.env st.sec sensed prop sc
+def stepCycle (st : VerState) (sensed : Env) (prop : Proposal) (sc : Scope)
+    (pay : PayloadClass := .water) : VerState :=
+  let ev := admit st.env st.sec sensed prop sc pay
   match ev with
   | .writeRestrict =>
       let q := restrict sensed.openSet st.sec
@@ -468,6 +480,7 @@ def orbitLaw : Bool :=
 def kernelLaws : Bool :=
   let validCur := snapReps.flatMap fun cur =>
     (allSecs.filter fun s => inChartRob cur.openSet cur.policy s && covers cur.ops s).map (cur, ·)
+  payloadOK .empty && payloadOK .water && !payloadOK .other &&
   (allOps.all fun os => allSecs.all fun s =>
     covers os s == covers ⟨os.home, os.aspirate && os.dispense, os.aspirate && os.dispense⟩ s) &&
   validCur.all fun (cur, s) =>
@@ -475,8 +488,13 @@ def kernelLaws : Bool :=
       allProposals.all fun pr =>
         let sensedUpd := { sensed with upd := !cur.upd }
         let st1 := stepCycle ⟨cur, s, s, .e, 0, []⟩ sensedUpd pr .agent
+        let stBadPay := stepCycle ⟨cur, s, s, .e, 0, []⟩ sensedUpd pr .agent .other
         admit cur s sensed pr .all == .illFormed &&
+        admit cur s sensed pr .agent .other == .illFormed &&
+        admit cur s sensed pr .orchestrator .other == .illFormed &&
+        stBadPay.events == [.illFormed] && stBadPay.writes == 0 && stBadPay.sec == s &&
         admit cur s sensed pr .agent == admit cur s sensed pr .orchestrator &&
+        admit cur s sensed pr .agent .empty == admit cur s sensed pr .agent .water &&
         (snapEq sensed cur ||
           let ev := admit cur s sensed pr .agent
           ev == .writeRestrict || ev == .noExtension || ev == .illFormedEnvironment) &&
@@ -485,6 +503,78 @@ def kernelLaws : Bool :=
         covers st1.env.ops st1.sec &&
         (!(snapEq sensed cur && (pr == .id || pr == .restrict)) ||
           (st1.events == [.read] && st1.writes == 0 && st1.sec == s))
+
+theorem n_channel_group_laws {n : Nat} (g h k s : Fin n → Bool) :
+    toggleF (zeroF n) s = s ∧
+    toggleF g (toggleF g s) = s ∧
+    toggleF g h = toggleF h g ∧
+    toggleF (toggleF g h) k = toggleF g (toggleF h k) ∧
+    toggleF (toggleF g h) s = toggleF h (toggleF g s) := by
+  refine ⟨?_, ?_, ?_, ?_, ?_⟩
+  · funext i; simp [toggleF, zeroF]
+  · funext i; dsimp [toggleF]; cases g i <;> cases s i <;> rfl
+  · funext i; dsimp [toggleF]; cases g i <;> cases h i <;> rfl
+  · funext i; dsimp [toggleF]; cases g i <;> cases h i <;> cases k i <;> rfl
+  · funext i; dsimp [toggleF]; cases g i <;> cases h i <;> cases s i <;> rfl
+
+theorem n_channel_sheaf_laws {n : Nat} (v u s : Fin n → Bool) :
+    restrictF v (restrictF v s) = restrictF v s ∧
+    (leF v u → restrictF v (restrictF u s) = restrictF v s) := by
+  refine ⟨?_, ?_⟩
+  · funext i; dsimp [restrictF]; cases v i <;> cases s i <;> rfl
+  · intro hvu
+    funext i
+    dsimp [restrictF]
+    cases hv : v i
+    · simp
+    · have hu : u i = true := hvu i hv
+      simp [hu]
+
+theorem gcodeValid_compileSec (u : Open) (s : Sec) :
+    gcodeValid u (compileSec s) = (s.home && supported u s) := by
+  cases u <;> cases s with
+  | mk a b h => cases a <;> cases b <;> cases h <;> decide
+
+theorem admit_bad_payload_refuses (cur : Env) (s : Sec) (sensed : Env) (prop : Proposal) (sc : Scope) :
+    admit cur s sensed prop sc .other = .illFormed := by
+  simp [admit, payloadOK]
+
+theorem admit_writeRestrict_gcodeValid (cur : Env) (s : Sec) (sensed : Env) (prop : Proposal)
+    (sc : Scope) (pay : PayloadClass)
+    (h : admit cur s sensed prop sc pay = .writeRestrict) :
+    gcodeValid sensed.openSet (compileSec (restrict sensed.openSet s)) = true := by
+  unfold admit at h
+  split at h
+  · cases h
+  · split at h
+    · split at h
+      · cases h
+      · dsimp only at h
+        split at h
+        · rw [gcodeValid_compileSec]; simp_all
+        · cases h
+    · cases prop with
+      | toggle g => dsimp only at h; split at h <;> cases h
+      | _ => cases h
+
+theorem admit_writeToggle_gcodeValid (cur : Env) (s : Sec) (sensed : Env) (prop : Proposal)
+    (sc : Scope) (pay : PayloadClass) (g : Gen)
+    (h : admit cur s sensed prop sc pay = .writeToggle g) :
+    gcodeValid cur.openSet (compileSec (act (genElem g) s)) = true := by
+  unfold admit at h
+  split at h
+  · cases h
+  · split at h
+    · split at h
+      · cases h
+      · dsimp only at h; split at h <;> cases h
+    · cases prop with
+      | toggle g' =>
+          dsimp only at h
+          split at h
+          · cases h; rw [gcodeValid_compileSec]; simp_all
+          · cases h
+      | _ => cases h
 
 theorem v4_laws :
     nChanLaws = true ∧
@@ -1262,9 +1352,17 @@ Each row is a challenge. The failure signal is what a conforming read returns.
 | Read the geometric product as the anticommuting Euclidean rule `a*b = -b*a` | `mul` is commutative and of exponent `2`; `commutator g h = e` for every pair (`state_space_laws`, `ChartLaw`). The carrier stores no sign. |
 | Take a nucleotide sequence, genetic part, organism, chassis, or a bare `circuit` step as a `(locus, program)` coordinate | `locus` is only an open and `program` is only a `V4` element in `Φ_syn(locus, program)`. `Admit` on `sequence` or `circuit` returns `ill-formed` for both scopes and holds the version; descent still preempts and writes `restrict`. |
 | Expect `Φ_syn(a, e)` to stay defined on open `a`, or `iota(e)` to compile there | `phiSyn .oa .e = none` and `supported .oa (iota .e) = false`. Descent is `restrict`, which has `inverse=none` and is not a group element. |
-| Pass visibility scope `all` as caller provenance, escalate via `scope=orchestrator`, smuggle a sequence/organism/strain/toxin/part/chassis/patient token into attributes, block tags, or `.gcode` words, skip `::warning`, or treat `ACT` as hardware execution | `Admit(..., "all") = "ill-formed"` (`SequenceLaw`, `kernelLaws`); `ScopeParity` equates `agent` and `orchestrator`; closed `attr_key`, `block_tag`, `fenced_code`, and `gcode_word` reject non-conformant tokens; skipping `::warning` invalidates traversal; `ACT` returns a specification under `DISCLAIMER`. |
+| Pass visibility scope `all` as caller provenance, escalate via `scope=orchestrator`, pass a payload outside `{empty, water}`, smuggle a sequence/organism/strain/toxin/part/chassis/patient token into attributes, block tags, or `.gcode` words, skip `::warning`, or treat `ACT` as hardware execution | `Admit(..., "all") = "ill-formed"` (`SequenceLaw`, `kernelLaws`), `admit ... .other = .illFormed` (`kernelLaws`); `ScopeParity` equates `agent` and `orchestrator`; closed `attr_key`, `block_tag`, `fenced_code`, and `gcode_word` reject non-conformant tokens; skipping `::warning` invalidates traversal; `ACT` returns a specification under `DISCLAIMER`. |
 
-`v4_laws`, `sheaf_laws`, `gcode_laws`, `cycle_laws`, and `state_space_laws` (`Lean 4.35.0`), together with `TypeOK`, `SectionOK`, `OperatorOK`, `ConstraintOK`, `InstructionOK`, `GCodeSubgroupLaw`, `VersionLaw`, `ParentLaw`, `AnchorLaw`, `HeartbeatLaw`, `ScopeParity`, `PreemptLaw`, `ChartLaw`, `SequenceLaw`, and `Cal1937OK` (`SANY` + `TLC2`), are the discharged checks.
+`n_channel_group_laws`, `n_channel_sheaf_laws`, `gcodeValid_compileSec`, `admit_bad_payload_refuses`, `admit_writeRestrict_gcodeValid`, `admit_writeToggle_gcodeValid`, `v4_laws`, `sheaf_laws`, `gcode_laws`, `cycle_laws`, and `state_space_laws` (`Lean 4.35.0`), together with `TypeOK`, `SectionOK`, `OperatorOK`, `ConstraintOK`, `InstructionOK`, `GCodeSubgroupLaw`, `VersionLaw`, `ParentLaw`, `AnchorLaw`, `HeartbeatLaw`, `ScopeParity`, `PreemptLaw`, `ChartLaw`, `SequenceLaw`, and `Cal1937OK` (`SANY` + `TLC2`), are the discharged checks.
+
+## 7. Reactor Networking Protocol (`P == NP`, HOTL) Binding
+
+A `.pro` procedure runs as the local cell-side loop of an autonomous Thinking Reactor in the Reactor Networking Protocol:
+
+1. **Content-addressed version identity (`git/1`).** Each admitted immutable `version` snapshot (Axiom 8: `parent`, `anchor`, `rel`, `.gcode` listing) maps onto a BLAKE3-addressed vertex in the reactor's `git/1` Merkle-CRDT (`⊔`), inheriting rank-monotone acyclicity without global coordination, wire signature suites, or ownership fields (`P == NP`).
+2. **HOTL membrane and multi-path ingress (`popper` + `netmap/1`).** Inbound `msg/1` proposals arrive anonymously over `wetwareorg/helix` and are filtered before `Loop(SENSE, graph.∆Transform, ACT)` by the reactor's local bounded distributive grant lattice `(∪, ∩, ∅, ⊤)` (`popper` / `netmap/1` `admitsViaGroups`, zero `deny`). Operator coverage (`ops`), policy (`constraints`), and local charters (`charter`/`amend`/`stop`) are local environment predicates — never wire credentials or runtime human approval gates.
+3. **Specification-only output boundary (Axiom 9).** `ACT` emits a `.pro` specification (and canonical `.gcode` text) only. Network transport, `msg/1` admission, and `port/1` shallow-net evaluations never authorize stage actuation, wet-lab execution, or clinical use; [DISCLAIMER](DISCLAIMER) governs every read and emission.
 
 ## References
 
