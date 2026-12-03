@@ -1,0 +1,53 @@
+name: Lean 4 specification check
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  lean:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install elan and Lean 4.35.0
+        run: |
+          curl -sSf https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain leanprover/lean4:v4.35.0
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+      - name: Extract and verify Lean 4 proofs from procedure.md
+        run: |
+          python3 - <<'PY'
+          import pathlib, re, subprocess, sys
+
+          text = pathlib.Path("procedure.md").read_text(encoding="utf-8")
+          blocks = re.findall(r"```lean\n(.*?)```", text, flags=re.S)
+          assert len(blocks) == 1, f"expected 1 lean block, got {len(blocks)}"
+          code = blocks[0]
+          assert not re.search(r"\bsorry\b", code), "forbidden token 'sorry' in Lean proof"
+          assert not re.search(r"^\s*axiom\s+", code, flags=re.M), "forbidden axiom declaration in Lean proof"
+          out = pathlib.Path("/tmp/ProcedureSpec.lean")
+          out.write_text(
+              code
+              + "\n#print axioms n_channel_group_laws\n"
+              + "#print axioms n_channel_sheaf_laws\n"
+              + "#print axioms gcodeValid_compileSec\n"
+              + "#print axioms admit_bad_payload_refuses\n"
+              + "#print axioms admit_writeRestrict_gcodeValid\n"
+              + "#print axioms admit_writeToggle_gcodeValid\n"
+              + "#print axioms v4_laws\n"
+              + "#print axioms sheaf_laws\n"
+              + "#print axioms gcode_laws\n"
+              + "#print axioms cycle_laws\n"
+              + "#print axioms state_space_laws\n",
+              encoding="utf-8",
+          )
+          res = subprocess.run(["lean", str(out)], capture_output=True, text=True)
+          sys.stdout.write(res.stdout)
+          sys.stderr.write(res.stderr)
+          if res.returncode != 0:
+              raise SystemExit(res.returncode)
+          assert "sorryAx" not in res.stdout, "sorryAx detected"
+          PY
